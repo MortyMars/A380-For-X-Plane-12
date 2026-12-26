@@ -38,3 +38,5 @@ __pycache__/
 /vendor/openSAM-a380x-fork/DGS-*/**/*.DDS
 /vendor/openSAM-a380x-fork/DGS-*/**/*.pdf
 /vendor/openSAM-a380x-fork/DGS-*/**/*.zip
+
+.DS_Store

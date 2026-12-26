@@ -1049,8 +1049,8 @@ impl Fadec {
         }
 
         let delta_time = delta.max(0.002);
-        let idle_n3 = vars.read(&self.idle_n3);
         self.generate_idle_parameters(vars, pressure_altitude, mach, ambient_temperature, ambient_pressure);
+        let idle_n3 = vars.read(&self.idle_n3);
 
         for i in 0..4 {
             let state_now = EngineState::from(vars.read(&self.engines[i].state));
@@ -1067,8 +1067,15 @@ impl Fadec {
 
             let engine_timer = vars.read(&id_timer);
             let sim_cn1 = xp.n1[i] as f64 / correction;
-            let sim_n1 = xp.n1[i] as f64;
-            let sim_n3 = xp.n2[i] as f64;
+            // The plugin's own physical engine is authoritative: it writes
+            // `ENGINE_N1:n` / `ENGINE_N3:n` after this module each tick
+            // (`engine_commands.rs`). Reading those back keeps the FADEC
+            // state machine independent of whether X-Plane 12.4.5 preserves
+            // the plugin's write to its own `ENGN_N2_` dataref. Reading
+            // `xp.n2` here left a manual start stuck in Starting forever
+            // when X-Plane reported 0 there.
+            let sim_n1 = vars.read(&self.engines[i].n1);
+            let sim_n3 = vars.read(&self.engines[i].n3);
             let delta_n3 = sim_n3 - self.prev_sim_n3[i];
             self.prev_sim_n3[i] = sim_n3;
 
@@ -1200,7 +1207,15 @@ impl Fadec {
             }
             vars.write(&oil_total, random_oil());
             vars.write(&oil_temp, ambient_temperature);
-            vars.write(&state, EngineState::Off as i32 as f64);
+            // An engines-running spawn is already at idle in the physical
+            // engine (`EngineCommands::spawn_at_idle`); its state must not
+            // depend on X-Plane having finished reporting a high N2 on this
+            // very first tick. On 12.4.5 the first frame can still read 0,
+            // which left state Off and closed the fuel valve under the idle
+            // engine. A hot spawn is On by definition; a cold or unplaced
+            // one still starts at Off and has to earn On through a start.
+            let initial_state = if hot { EngineState::On } else { EngineState::Off };
+            vars.write(&state, initial_state as i32 as f64);
         }
         for id in [
             self.idle_egt,
