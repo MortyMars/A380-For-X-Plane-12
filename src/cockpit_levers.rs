@@ -18,19 +18,25 @@ pub fn sidestick_fraction(position: f64) -> f64 {
     ((position + 1.) / 2.).clamp(0., 1.)
 }
 
+/// Where the A380's lever model has the lever retracted: from key 9 of 19 to
+/// the last one it turns in even steps, below that it only sinks out of the
+/// armed position. FlyByWire's A32NX template has it at a third, which left
+/// the lever standing still for the first fifth of its travel.
+const RETRACTED: f64 = 9. / 19.;
+
 pub fn speedbrake_fraction(armed: bool, handle: f64) -> f64 {
     if armed {
         0.
     } else {
-        ((1. + 2. * handle) / 3.).clamp(0., 1.)
+        (RETRACTED + (1. - RETRACTED) * handle).clamp(0., 1.)
     }
 }
 
 pub fn xplane_speedbrake_for_lever(fraction: f64) -> f64 {
-    if fraction < 1. / 6. {
+    if fraction < RETRACTED / 2. {
         -0.5
     } else {
-        ((3. * fraction - 1.) / 2.).clamp(0., 1.)
+        ((fraction - RETRACTED) / (1. - RETRACTED)).clamp(0., 1.)
     }
 }
 
@@ -158,7 +164,8 @@ mod tests {
     #[test]
     fn the_speedbrake_lever_has_armed_retracted_and_full_positions() {
         assert_eq!(speedbrake_fraction(true, 0.7), 0.);
-        assert!((speedbrake_fraction(false, 0.) - 1. / 3.).abs() < 1e-12);
+        assert_eq!(speedbrake_fraction(false, 0.), 9. / 19.);
+        assert!((speedbrake_fraction(false, 0.5) - 14. / 19.).abs() < 1e-12, "half way between the two");
         assert_eq!(speedbrake_fraction(false, 1.), 1.);
     }
 
