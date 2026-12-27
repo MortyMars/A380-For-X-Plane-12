@@ -34,6 +34,49 @@ pub fn xplane_speedbrake_for_lever(fraction: f64) -> f64 {
     }
 }
 
+/// How many ticks a dragged lever rests before the drag counts as over: long
+/// enough for X-Plane's handle to come back through the systems, and half a
+/// second at 30 fps, as there is one tick per frame.
+const DRAG_REST_TICKS: u32 = 15;
+
+/// What to do with the speedbrake lever this tick.
+#[derive(Debug, PartialEq)]
+enum Step {
+    /// The mouse moved it: X-Plane's handle goes along.
+    Send(f32),
+    /// The mouse may still hold it: leave lever and handle alone.
+    Hold,
+    /// Nobody is dragging it: draw it where X-Plane's handle is.
+    Follow,
+}
+
+/// A mouse drag of the speedbrake lever. The lever stays away from where it
+/// was last drawn after the mouse has let go, so a drag has to end by itself:
+/// it used to send its last position every tick for good, and a hardware
+/// speedbrake axis never got through again.
+#[derive(Default)]
+struct Drag {
+    at: Option<f32>,
+    rest: u32,
+}
+
+impl Drag {
+    fn step(&mut self, moved: Option<f32>) -> Step {
+        if let Some(lever) = moved {
+            if self.at != Some(lever) {
+                *self = Self { at: Some(lever), rest: 0 };
+                return Step::Send(lever);
+            }
+            self.rest += 1;
+            if self.rest < DRAG_REST_TICKS {
+                return Step::Hold;
+            }
+        }
+        self.at = None;
+        Step::Follow
+    }
+}
+
 pub struct CockpitLevers {
     stick_x: VariableIdentifier,
     stick_y: VariableIdentifier,
@@ -41,6 +84,7 @@ pub struct CockpitLevers {
     armed: VariableIdentifier,
     sticks: [Cockpit; 2],
     speedbrake: Cockpit,
+    drag: Drag,
     xplane_speedbrake: Option<DataRef>,
     fo_stick: [Option<DataRef>; 2],
     ticks: u32,
@@ -55,6 +99,7 @@ impl CockpitLevers {
             armed: vars.get("SPOILERS_ARMED".into()),
             sticks: [Cockpit::new(STICK_X), Cockpit::new(STICK_Y)],
             speedbrake: Cockpit::new(SPEEDBRAKE),
+            drag: Drag::default(),
             xplane_speedbrake: xplm.find("sim/cockpit2/controls/speedbrake_ratio"),
             fo_stick: [None; 2],
             ticks: 0,
@@ -83,14 +128,18 @@ impl CockpitLevers {
         if !(look || self.speedbrake.dataref.is_some()) {
             return;
         }
-        if let Some(dragged) = self.speedbrake.moved(xplm) {
-            if let Some(d) = self.xplane_speedbrake {
-                xplm.set_f(d, xplane_speedbrake_for_lever(dragged as f64) as f32);
+        match self.drag.step(self.speedbrake.moved(xplm)) {
+            Step::Send(lever) => {
+                if let Some(d) = self.xplane_speedbrake {
+                    xplm.set_f(d, xplane_speedbrake_for_lever(lever as f64) as f32);
+                }
             }
-            return;
+            Step::Hold => {}
+            Step::Follow => {
+                let armed = vars.read(&self.armed) != 0.;
+                self.speedbrake.write(xplm, speedbrake_fraction(armed, vars.read(&self.handle)) as f32);
+            }
         }
-        let armed = vars.read(&self.armed) != 0.;
-        self.speedbrake.write(xplm, speedbrake_fraction(armed, vars.read(&self.handle)) as f32);
     }
 }
 
@@ -111,6 +160,22 @@ mod tests {
         assert_eq!(speedbrake_fraction(true, 0.7), 0.);
         assert!((speedbrake_fraction(false, 0.) - 1. / 3.).abs() < 1e-12);
         assert_eq!(speedbrake_fraction(false, 1.), 1.);
+    }
+
+    /// A lever dragged once kept sending that position, and the hardware
+    /// speedbrake axis had no effect after that.
+    #[test]
+    fn a_drag_of_the_speedbrake_lever_sends_each_position_once_and_ends() {
+        let mut drag = Drag::default();
+        assert_eq!(drag.step(None), Step::Follow);
+        assert_eq!(drag.step(Some(0.35)), Step::Send(0.35));
+        assert_eq!(drag.step(Some(0.367)), Step::Send(0.367));
+        for _ in 1..DRAG_REST_TICKS {
+            assert_eq!(drag.step(Some(0.367)), Step::Hold);
+        }
+        assert_eq!(drag.step(Some(0.367)), Step::Follow, "the drag is over");
+        assert_eq!(drag.step(None), Step::Follow);
+        assert_eq!(drag.step(Some(0.367)), Step::Send(0.367), "a new drag to the same place counts");
     }
 
     #[test]
