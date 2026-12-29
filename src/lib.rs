@@ -2276,6 +2276,7 @@ impl Plugin {
                 log(&line);
             }
         }
+        self.damage.new_spawn();
         let built = self.start_state_built;
         self.simulation.rebuild(state, &mut self.vars);
         self.prims = prim::Prims::new(&mut self.vars, state.into());

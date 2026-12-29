@@ -556,6 +556,11 @@ pub struct Damage {
     /// (docs/physics/failures.md): not a cited AFM/cert limit.
     brake_energy_j: f64,
     prev_groundspeed_ms: f64,
+    /// Whether that energy armed the wing-gear brake wear-out, so a new
+    /// spawn takes back its own failures and nobody else's.
+    brakes_worn_out: bool,
+    /// Seconds left of the settle after a new spawn (`SPAWN_SETTLE_S`).
+    settle_s: f64,
 
     /// Log lines for exceedance events this tick (Study/log consumption).
     pub events: Vec<String>,
@@ -584,6 +589,12 @@ const BRAKE_COOLING_TAU_S: f64 = 600.0;
 /// not cited to Airbus/Safran, matching this file's convention for
 /// uncited thresholds (see `HARD_LANDING_VS_FPM` above).
 pub(crate) const FUSE_PLUG_MELT_C: f64 = 177.0;
+
+/// How long after a new spawn nothing the airframe does counts as damage:
+/// X-Plane drops the aircraft onto its gear with a jolt that takes up to
+/// about 1.7 s to die out (`efb.rs`, whose settle time this is), and what it
+/// overstresses would stay with the airframe across sessions.
+const SPAWN_SETTLE_S: f64 = 3.0;
 
 impl Damage {
     /// `xplm` is `None` in unit tests (there is no X-Plane host to bind
@@ -642,6 +653,8 @@ impl Damage {
             time_airborne_s: 0.0,
             brake_energy_j: 0.0,
             prev_groundspeed_ms: 0.0,
+            brakes_worn_out: false,
+            settle_s: 0.0,
             events: Vec::new(),
         }
     }
@@ -676,14 +689,18 @@ impl Damage {
         self.update_engines(vars, delta);
         self.update_engine_limits(vars, on_ground, delta);
         self.update_apu(vars, delta);
-        self.update_flap_gear_speed_overspeeds(vars, xplm, delta);
-        self.update_vmo_mmo(xplm);
-        self.update_brake_energy(xplm, delta);
-        self.update_touchdown_exceedances(xplm, delta);
-        let ias = Self::get_f(xplm, self.ias);
-        let gear_down = Self::get_i(xplm, self.gear_handle_down) != 0;
-        self.update_structural(vars, ias, gear_down, delta);
-        self.update_strength(vars, xplm, delta);
+        if self.settle_s > 0.0 {
+            self.settle_s -= delta;
+        } else {
+            self.update_flap_gear_speed_overspeeds(vars, xplm, delta);
+            self.update_vmo_mmo(xplm);
+            self.update_brake_energy(xplm, delta);
+            self.update_touchdown_exceedances(xplm, delta);
+            let ias = Self::get_f(xplm, self.ias);
+            let gear_down = Self::get_i(xplm, self.gear_handle_down) != 0;
+            self.update_structural(vars, ias, gear_down, delta);
+            self.update_strength(vars, xplm, delta);
+        }
         let mut levels = self.structural.clone();
         levels.extend(self.structure.strength.overstress_levels());
         failures::set_damage_levels(levels);
@@ -1249,6 +1266,25 @@ impl Damage {
         if self.brake_energy_j > BRAKE_ENERGY_REFERENCE_J {
             self.arm(32_110, "left wing gear brake wear-out (brake energy)");
             self.arm(32_111, "right wing gear brake wear-out (brake energy)");
+            self.brakes_worn_out = true;
+        }
+    }
+
+    /// X-Plane has placed the aircraft for a new flight. The systems are
+    /// rebuilt for it, FlyByWire's own brakes included, so the last flight's
+    /// speed, brake heat and time in the air end here too: a flight left at
+    /// 270 kt otherwise reads as a stop from 270 kt on the brakes and as a
+    /// landing, and both sides' brakes stay failed on every new flight until
+    /// that energy has decayed (2026-12-27).
+    pub fn new_spawn(&mut self) {
+        self.prev_groundspeed_ms = 0.0;
+        self.brake_energy_j = 0.0;
+        self.was_on_ground = true;
+        self.time_airborne_s = 0.0;
+        self.settle_s = SPAWN_SETTLE_S;
+        if std::mem::take(&mut self.brakes_worn_out) {
+            failures::set_active(32_110, false);
+            failures::set_active(32_111, false);
         }
     }
 
@@ -1459,6 +1495,57 @@ mod tests {
         assert!(heavy_landing < BRAKE_ENERGY_REFERENCE_J * 0.75, "a heavy landing must leave the brakes real margin");
         let max_rto = 0.5 * MTOW_KG * (82.0_f64 * 82.0_f64); // MTOW, 160 kt
         assert!(max_rto > BRAKE_ENERGY_REFERENCE_J, "an RTO at MTOW from 160 kt must still count");
+    }
+
+    /// Leaving a flight at 270 kt for a new start on the runway failed the
+    /// brakes on both sides, and every later start kept them failed.
+    #[test]
+    fn a_new_spawn_starts_with_working_brakes_and_is_no_landing() {
+        let _guard = crate::failures::tests::serial();
+        let _f = crate::failures::Failures::new();
+        crate::failures::replace([]);
+        let mut vars = TestVars::default();
+        let mut d = Damage::new(&mut vars, None);
+        let worn = || [32_110, 32_111].map(|id| crate::failures::active_ids().contains(&id));
+        d.brake_energy_j = 3.0 * BRAKE_ENERGY_REFERENCE_J;
+        d.update(&mut vars, None, 0.033);
+        assert_eq!(worn(), [true, true]);
+        d.prev_groundspeed_ms = 139.0;
+        d.was_on_ground = false;
+        d.time_airborne_s = 600.0;
+
+        d.new_spawn();
+        assert_eq!(d.prev_groundspeed_ms, 0.0, "no stop from the last flight's speed");
+        assert!(!Damage::is_genuine_touchdown(true, d.was_on_ground, d.time_airborne_s));
+        for _ in 0..200 {
+            d.update(&mut vars, None, 0.033);
+        }
+        assert_eq!(worn(), [false, false], "still working past the settle");
+    }
+
+    /// The jolt of being placed is over within the settle; the same load
+    /// after it is damage.
+    #[test]
+    fn the_jolt_of_a_new_spawn_is_not_damage_but_a_later_one_is() {
+        let _guard = crate::failures::tests::serial();
+        let _f = crate::failures::Failures::new();
+        crate::failures::replace([]);
+        let mut vars = TestVars::default();
+        let mut d = Damage::new(&mut vars, None);
+        d.new_spawn();
+        vars.write(&d.deep_leg_collapsed[0], 1.0);
+        for _ in 0..50 {
+            d.update(&mut vars, None, 0.033); // 1.65 s
+        }
+        vars.write(&d.deep_leg_collapsed[0], 0.0);
+        for _ in 0..50 {
+            d.update(&mut vars, None, 0.033);
+        }
+        assert!(d.structural.is_empty(), "the jolt");
+        vars.write(&d.deep_leg_collapsed[0], 1.0);
+        d.update(&mut vars, None, 0.033);
+        assert!(!d.structural.is_empty(), "a leg that fails in the flight itself");
+        crate::failures::set_damage_levels(Default::default());
     }
 
     /// A TGT excursion above the over-temperature limit that ends inside
