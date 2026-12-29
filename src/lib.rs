@@ -4185,10 +4185,18 @@ fn vertical_speed_probe(vars: &mut Vars, xplm: &Xplm, delta: f64) {
     static CLOCK: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((0., 0.));
     let Ok(mut clock) = CLOCK.lock() else { return };
     clock.0 += delta.max(0.);
-    if clock.0 > 120. || clock.0 < clock.1 {
+    if clock.0 < clock.1 {
         return;
     }
-    clock.1 = clock.0 + 5.;
+    // The first two minutes every 5 s for the spawn, then every 30 s while
+    // airborne: the reports these lines answer are about what the aircraft
+    // does in the cruise, which the start-up window alone never reaches.
+    let startup = clock.0 <= 120.;
+    clock.1 = clock.0 + if startup { 5. } else { 30. };
+    let airborne = xplm.find("sim/flightmodel/failures/onground_any").map_or(0, |d| xplm.get_i(d)) == 0;
+    if !startup && !airborne {
+        return;
+    }
     let raw = |name: &str| xplm.find(name).map_or(f64::NAN, |d| xplm.get_f(d) as f64);
     let mut var = |name: &str| {
         let id = vars.get(name.to_owned());
