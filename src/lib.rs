@@ -1379,6 +1379,12 @@ struct Plugin {
     spawn_epoch_at_build: u64,
     confirmed_epoch: u64,
     start_state_wait_s: f64,
+    /// Seconds the current spawn has looked placed, and which spawn epoch
+    /// that count belongs to. A short settle after `XPLM_MSG_PLANE_LOADED`
+    /// lets X-Plane 12.4.5 finish applying a "start with engines running"
+    /// flight before the start state is read for good.
+    placed_settle_s: f64,
+    settle_epoch: u64,
     /// `A32NX_COLD_AND_DARK_SPAWN` as the flight file sets it, and how much
     /// longer it is held there against the instruments XPHFBW has yet to
     /// make again (their FMS, started before the aircraft was placed, sets
@@ -2114,6 +2120,8 @@ impl Plugin {
             spawn_epoch_at_build: crate::spawn::epoch(),
             confirmed_epoch: crate::spawn::epoch(),
             start_state_wait_s: 0.,
+            placed_settle_s: 0.,
+            settle_epoch: crate::spawn::epoch(),
             cold_and_dark: (0., 0.),
             commands,
             priority_takeover_commands,
@@ -2258,10 +2266,26 @@ impl Plugin {
     /// seconds without one proceed anyway rather than hold the aircraft.
     fn confirm_start_state(&mut self, delta: f64) -> bool {
         const MAX_WAIT_S: f64 = 3.;
+        // Let X-Plane finish switching the engines on after it has reported
+        // the aircraft placed. On 12.4.5 the first frame after the load
+        // message can still read ENGN_running = 0 for a running start, which
+        // used to classify it as an apron cold start and shut it down.
+        const SETTLE_AFTER_PLACED_S: f64 = 0.5;
         let xplm = self.vars.xplm;
-        self.start_state_wait_s += delta.max(0.);
-        let placed = crate::spawn::epoch() != self.spawn_epoch_at_build && start_state::aircraft_placed(xplm);
-        if !placed && self.start_state_wait_s < MAX_WAIT_S {
+        let delta = delta.max(0.);
+        let epoch = crate::spawn::epoch();
+        if epoch != self.settle_epoch {
+            self.settle_epoch = epoch;
+            self.placed_settle_s = 0.;
+        }
+        self.start_state_wait_s += delta;
+        let placed = epoch != self.spawn_epoch_at_build && start_state::aircraft_placed(xplm);
+        if placed {
+            self.placed_settle_s += delta;
+            if self.placed_settle_s < SETTLE_AFTER_PLACED_S {
+                return false;
+            }
+        } else if self.start_state_wait_s < MAX_WAIT_S {
             return false;
         }
         self.start_state_confirmed = true;
@@ -2392,6 +2416,7 @@ impl Plugin {
         if self.start_state_confirmed && crate::spawn::epoch() != self.confirmed_epoch {
             self.start_state_confirmed = false;
             self.start_state_wait_s = 0.;
+            self.placed_settle_s = 0.;
         }
         if !self.start_state_confirmed && !self.confirm_start_state(delta) {
             return;

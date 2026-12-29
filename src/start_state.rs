@@ -61,6 +61,11 @@ use crate::xp::Xplm;
 pub struct Situation {
     pub on_ground: bool,
     pub engines_running: bool,
+    /// X-Plane's runtime request to start with the engines running.
+    pub startup_running_dataref: bool,
+    /// The same request as persisted in `Output/preferences/X-Plane.prf`
+    /// (`_start_running 1`), used when the dataref cannot be read yet.
+    pub startup_running_pref: bool,
     pub battery_on: bool,
     pub ground_speed_kt: f64,
     pub agl_ft: f64,
@@ -313,6 +318,22 @@ fn destination_nm(lat: f64, lon: f64) -> Option<f64> {
     (t != 0 && (la != 0. || lo != 0.)).then(|| distance_m(lat, lon, la as f64, lo as f64) / 1852.)
 }
 
+/// Whether X-Plane's own preferences file records "start with engines
+/// running" (`_start_running 1` in `Output/preferences/X-Plane.prf`). This
+/// is the same setting the X-Plane flight-configuration checkbox writes;
+/// reading it directly covers the window before X-Plane exposes it in the
+/// dataref, and systems where the dataref is unavailable.
+fn xplane_pref_start_running() -> bool {
+    let Some(root) = crate::xp::system_path() else { return false };
+    let path = root.join("Output").join("preferences").join("X-Plane.prf");
+    let Ok(text) = std::fs::read_to_string(path) else { return false };
+    text.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        fields.next() == Some("_start_running")
+            && fields.next().and_then(|v| v.parse::<f64>().ok()).is_some_and(|v| v != 0.)
+    })
+}
+
 /// Read X-Plane's situation.
 pub fn read_situation(xplm: &Xplm) -> Situation {
     let f = |name: &str| xplm.find(name).map_or(0., |d| xplm.get_f(d) as f64);
@@ -342,10 +363,20 @@ pub fn read_situation(xplm: &Xplm) -> Situation {
     // (millions of feet below ground); treat that as parked.
     let position_valid = agl_ft.is_finite() && (-1_000.0..=100_000.0).contains(&agl_ft);
     let on_ground = !position_valid || i("sim/flightmodel/failures/onground_any") != 0;
-    let engines_running = any_i("sim/flightmodel/engine/ENGN_running");
+    // X-Plane 12.4.5 may report the aircraft placed a frame or two before it
+    // has actually switched the engines on for a "start with engines running"
+    // flight. `sim/operation/prefs/startup_running` is X-Plane's own record
+    // that this flight was asked to start running, so do not misread it as an
+    // apron cold start in that window. A real cold start has it at 0.
+    let startup_running_dataref = i("sim/operation/prefs/startup_running") != 0;
+    let startup_running_pref = xplane_pref_start_running();
+    let running_start_requested = startup_running_dataref || startup_running_pref;
+    let engines_running = any_i("sim/flightmodel/engine/ENGN_running") || running_start_requested;
     Situation {
         on_ground,
         engines_running,
+        startup_running_dataref,
+        startup_running_pref,
         battery_on: any_i("sim/cockpit2/electrical/battery_on"),
         ground_speed_kt: f("sim/flightmodel/position/groundspeed") * 1.943_844,
         agl_ft: if position_valid { agl_ft } else { 0.0 },
