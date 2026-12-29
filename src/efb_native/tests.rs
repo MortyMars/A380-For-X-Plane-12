@@ -640,3 +640,35 @@ fn charts_page_draws_a_pdf_chart_on_the_display() {
     }
     panic!("no night sheet");
 }
+
+/// The throttle page's two toggles never changed when pressed (#132).
+#[test]
+fn the_throttle_tab_toggles_calibration_and_reversers() {
+    let _g = crate::failures::tests::serial();
+    let mut efb = Efb::new(FileBackend::new("throttle-toggles"));
+    efb.locked = false;
+    efb.activate("tab:throttle");
+    let before = page(&mut efb);
+    for act in ["thr:enabled", "thr:reverse"] {
+        assert!(before.contains(&format!("data-act=\"{act}\"")), "{act} is not in the document");
+    }
+    let checks = |h: &str| h.matches("checked").count();
+    click(&mut efb, "thr:enabled");
+    let after = page(&mut efb);
+    assert_ne!(checks(&before), checks(&after), "pressing the row left the box unchecked");
+}
+
+/// Every checkbox in the real stylesheet must look different when checked.
+/// The tick was drawn by `:checked::after`, and the cascade drops any rule
+/// with a pseudo-element, so no box ever looked ticked (#132).
+#[test]
+fn the_real_stylesheet_shows_a_checked_box_as_checked() {
+    let doc = css_cascade::parse_html(r#"<html><body><input id="on" type="checkbox" checked><input id="off" type="checkbox"></body></html>"#);
+    let mut c = css_cascade::Cascade::with_defaults(1430., 1000.);
+    c.add_host_sheets();
+    c.add_sheet(crate::efb_native::style::EFB_CSS, 1);
+    let st = c.compute(&doc);
+    let at = |id: &str| doc.els.iter().position(|e| e.id.as_deref() == Some(id)).expect(id);
+    let bg = |id: &str| st[at(id)].get("background-color").unwrap_or("").to_string();
+    assert_ne!(bg("on"), bg("off"), "a ticked box renders exactly like an empty one");
+}

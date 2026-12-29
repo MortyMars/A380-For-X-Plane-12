@@ -60,3 +60,24 @@ fn a_stylesheets_paint_reaches_svg_shapes_and_leaves_their_own_attributes_to_the
     assert!(!st[at("line")].to_data_cs().contains(";stroke:"), "a presentation attribute stays with the painter");
     assert!(!st[at("div")].to_data_cs().contains(";fill:"), "html elements carry no svg paint");
 }
+
+/// A rule whose selector carries ::before or ::after is dropped whole, so a
+/// control whose state is drawn only by a pseudo-element never shows it. The
+/// EFB's checkboxes drew their tick that way and so never looked checked
+/// (#132); state has to be styled on the element itself.
+#[test]
+fn a_checked_box_is_styled_on_the_element_not_a_pseudo_element() {
+    let doc = parse_html(r#"<html><body><input id="on" type="checkbox" checked><input id="off" type="checkbox"></body></html>"#);
+    let mut c = Cascade::with_defaults(1430.0, 1000.0);
+    c.add_host_sheets();
+    c.add_sheet(
+        "input[type=checkbox]{background:transparent}\
+         input[type=checkbox]:checked::after{content:\"\";background:rgb(9,9,9)}\
+         input[type=checkbox]:checked{background:rgb(1,2,3)}",
+        1,
+    );
+    let st = c.compute(&doc);
+    let at = |id: &str| doc.els.iter().position(|e| e.id.as_deref() == Some(id)).expect(id);
+    assert_eq!(st[at("on")].get("background-color"), Some("rgb(1, 2, 3)"), "a checked box must look different");
+    assert_eq!(st[at("off")].get("background-color"), Some("rgba(0, 0, 0, 0)"));
+}

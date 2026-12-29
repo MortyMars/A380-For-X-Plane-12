@@ -46,6 +46,8 @@
   .help { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: #6b6b6b; color: #eee; font-size: 12px; cursor: help; margin-left: 6px; }
   input[type=checkbox] { appearance: none; width: 22px; height: 22px; border: 2px solid var(--line); background: transparent; margin: 0; cursor: pointer; display: grid; place-items: center; flex: none; }
   input[type=checkbox]:checked::after { content: ""; width: 11px; height: 6px; border: 2px solid #ccc; border-top: 0; border-right: 0; transform: rotate(-45deg) translate(1px, -1px); }
+  /* The native cascade drops ::after, so the tick above never draws: fill the box instead. */
+  input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
   select, input[type=text], input[type=number], input[type=password] {
     width: 100%; background: var(--field); color: var(--text); border: 2px solid var(--line);
     padding: 7px 8px; font: inherit; outline: none; border-radius: 0;
