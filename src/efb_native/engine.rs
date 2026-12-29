@@ -356,6 +356,8 @@ pub struct Efb<B: Backend> {
     pub ground_vars: efb_pages::jv::Vars,
     gse: HashMap<String, f64>,
     lp_armed: u32,
+    /// Which of the ground page's three tabs is showing.
+    gs_view: String,
 }
 
 fn jstr(v: &Value) -> String {
@@ -470,6 +472,7 @@ impl<B: Backend> Efb<B> {
             ground_vars: Default::default(),
             gse: HashMap::new(),
             lp_armed: 0,
+            gs_view: String::new(),
         }
     }
 
@@ -1032,6 +1035,10 @@ impl<B: Backend> Efb<B> {
                     }
                 }
             }
+            "view" => self.gs_view = rest.to_string(),
+            // The command keeps the handle interlock: a passenger door still
+            // needs the cabin depressurised, as the page's own hint says.
+            "door" => cmd(self, &format!("fbw/door/{rest}/toggle")),
             "cowl" => cmd(self, &format!("fbw/engine/cowl_{rest}_toggle")),
             "svc" => match rest {
                 "gpu" => cmd(self, "fbw/efb/ground/gpu"),
@@ -3345,6 +3352,7 @@ impl<B: Backend> Efb<B> {
                 settings: self.raw.iter().map(|(k, v)| (k.clone(), jstr(v))).collect(),
                 lp_editing: 0,
                 lp_armed: self.lp_armed,
+                view: self.gs_view.clone(),
                 preview: false,
                 ..Default::default()
             };

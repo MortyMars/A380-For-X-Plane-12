@@ -12,13 +12,15 @@ use super::text::{key_of, vk, Key, Outcome, TextEdit};
 pub(super) struct FileBackend {
     path: PathBuf,
     captured: bool,
+    /// Every body the page sent through `route`, for tests that assert on commands.
+    pub(super) routes: Vec<String>,
 }
 
 impl FileBackend {
     pub(super) fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!("efb-native-{name}-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        FileBackend { path, captured: false }
+        FileBackend { path, captured: false, routes: Vec::new() }
     }
 }
 
@@ -31,7 +33,8 @@ impl Backend for FileBackend {
         all.extend(values.clone());
         std::fs::write(&self.path, Value::Object(all).to_string()).map_err(|e| e.to_string())
     }
-    fn route(&mut self, _m: &str, _p: &str, _b: &str) -> Option<(u16, String)> {
+    fn route(&mut self, _m: &str, _p: &str, b: &str) -> Option<(u16, String)> {
+        self.routes.push(b.to_string());
         None
     }
     fn app_action(&mut self, _n: &str) -> Option<String> {
@@ -162,7 +165,7 @@ fn settings_toggle_round_trips_through_the_settings_file() {
     assert_eq!(saved["xphfbw.encoderAccel"], Value::Bool(true));
     assert!(saved["xphfbw.userKeys"].as_str().unwrap().contains("xphfbw.encoderAccel"));
     let path = efb.backend.path.clone();
-    let mut again = Efb::new(FileBackend { path: path.clone(), captured: false });
+    let mut again = Efb::new(FileBackend { path: path.clone(), captured: false, routes: Vec::new() });
     again.locked = false;
     again.activate("tab:settings");
     let html = page(&mut again);
@@ -378,6 +381,23 @@ fn ground_plan_chips_and_hint_reach_the_document() {
     let html = page(&mut efb);
     assert!(html.contains(">CHOCKS</text>") && html.contains(">TUG</text>"), "chip names are written into <text>");
     assert!(html.contains("Tap a door, a cowl or a service"));
+}
+
+/// The only door controls were the plan's SVG chips, which the native EFB
+/// cannot hit-test, so no door could be opened from the ground tab at all.
+#[test]
+fn the_ground_tab_can_open_every_door() {
+    let _g = crate::failures::tests::serial();
+    let mut efb = Efb::new(FileBackend::new("door-rows"));
+    efb.locked = false;
+    efb.activate("tab:ground");
+    let html = page(&mut efb);
+    for name in ["M1L", "M5R", "U1L", "U3R", "CARGO_FWD", "CARGO_AFT"] {
+        assert!(html.contains(&format!("data-act=\"gs:door:{name}\"")), "{name} has no pressable row");
+    }
+    click(&mut efb, "gs:door:M1L");
+    let sent = efb.backend.routes.join("\n");
+    assert!(sent.contains("fbw/door/M1L/toggle"), "the row must issue the door command, sent: {sent}");
 }
 
 #[test]

@@ -693,6 +693,26 @@ fn gs_more(m: &GroundModel) -> Node {
     col
 }
 
+/// The doors as pressable rows. The plan's own chips are SVG shapes, which the
+/// native EFB cannot hit-test, so these are the only way to work a door there.
+fn gm_doors(m: &GroundModel) -> Node {
+    let mut col = Node::el("div", "gs-more");
+    for (title, from, to) in [("Main deck", 0, 10), ("Upper deck", 10, 16), ("Cargo", 16, 18)] {
+        col = col.child(label("gm-gh", title));
+        let seg = Node::el("div", "gm-seg").children((from..to).map(|i| {
+            let name = GM_DOORS[i].0;
+            let open = m.var(&format!("INTERACTIVE POINT OPEN:{i}"));
+            button("pc-opt", name)
+                .class_if("on", open > 98.0)
+                .class_if("chg", open > 2.0 && open <= 98.0)
+                .attr("type", "button")
+                .act(&format!("gs:door:{name}"))
+        }));
+        col = col.child(Node::el("div", "gm-row").child(Node::el("div", "gm-rl").child(Node::new("span").text("Open or close"))).child(seg));
+    }
+    col
+}
+
 fn gs_status(m: &GroundModel) -> Node {
     let v = &m.svc;
     let op = m.settings.get("xphfbw.gseOperator").map(String::as_str).filter(|o| ["dnata", "swissport", "menzies"].contains(o)).map(|o| match o {
@@ -736,7 +756,7 @@ pub fn gs_services(m: &GroundModel) -> Node {
 
 pub fn ground_content(m: &GroundModel) -> Node {
     if m.view.is_empty() {
-        return state_content(m, Node::el("div", "page-main").id("ground-content")).child(gm_section(m));
+        return state_content(m, Node::el("div", "page-main").id("ground-content")).child(gm_section(m)).child(gm_doors(m));
     }
     let view = m.view.as_str();
     let tabs = Node::el("div", "pc-tabs").children([("services", "SERVICES"), ("aircraft", "AIRCRAFT"), ("state", "AIRCRAFT STATE")].iter().map(|(k, t)| {
@@ -744,7 +764,7 @@ pub fn ground_content(m: &GroundModel) -> Node {
     }));
     let page = Node::el("div", "page-main").id("ground-content").child(tabs);
     match view {
-        "aircraft" => page.child(gm_section(m)).child(label("label dim", "Passenger doors open only with the cabin depressurised (below 0.8 psi), as their handles do.")),
+        "aircraft" => page.child(gm_section(m)).child(gm_doors(m)).child(label("label dim", "Passenger doors open only with the cabin depressurised (below 0.8 psi), as their handles do.")),
         "state" => state_content(m, page),
         _ => page.child(gs_services(m)),
     }
