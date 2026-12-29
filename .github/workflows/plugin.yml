@@ -57,7 +57,14 @@ jobs:
       - name: Native screens library
         run: |
           mkdir -p native
-          if [ -n "$TAG" ]; then gh release download "$TAG" -p "${{ matrix.lib }}" -D native; else gh release download -p "${{ matrix.lib }}" -D native; fi
+          # The display workflows start on the same release:published event and
+          # attach this library while we run, so wait for it rather than racing.
+          for attempt in $(seq 1 40); do
+            if [ -n "$TAG" ]; then gh release download "$TAG" -p "${{ matrix.lib }}" -D native && break; else gh release download -p "${{ matrix.lib }}" -D native && break; fi
+            echo "attempt $attempt: ${{ matrix.lib }} is not on the release yet, waiting 30 s"
+            sleep 30
+          done
+          test -f "native/${{ matrix.lib }}" || { echo "${{ matrix.lib }} never appeared on the release" >&2; exit 1; }
           echo "A380_DISPLAYS_PREBUILT=$PWD/native/${{ matrix.lib }}" >> "$GITHUB_ENV"
 
       - name: Build (Linux)

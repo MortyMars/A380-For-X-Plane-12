@@ -18,6 +18,13 @@ ASSETS="$FORK/fbw-a380x/src/base/flybywire-aircraft-a380-842/html_ui"
 STAGE="${XPJS_STAGE:-/e/A380/fbw-build/xpjs/stage}"
 GATES="${XPJS_GATES:-/e/A380/fbw-build/xpjs/gates-install}"
 PANEL="/d/Microsoft Flight Simulator 2020/Microsoft Flight Simulator 2020 Packages/Community/flybywire-aircraft-a380-842/SimObjects/AirPlanes/FlyByWire_A380_842/panel"
+# Gate (b) compares our page scripts against the simulator's own; without this
+# it has nothing to compare and fails the whole install.
+MSFS_PACKAGES="/d/Microsoft Flight Simulator 2020/Microsoft Flight Simulator 2020 Packages/Official/OneStore"
+if [ -z "$FS_BASE_UI" ] && [ -d "$MSFS_PACKAGES/fs-base-ui-pages/html_ui" ]; then
+  FS_BASE_UI="$MSFS_PACKAGES/fs-base-ui-pages/html_ui"
+  export FS_BASE_UI
+fi
 
 cd "$(dirname "$0")/.."
 # native-displays draws every screen (the browser screens are gone); set
