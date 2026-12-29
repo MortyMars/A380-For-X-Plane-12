@@ -2282,7 +2282,16 @@ impl Plugin {
         let placed = epoch != self.spawn_epoch_at_build && start_state::aircraft_placed(xplm);
         if placed {
             self.placed_settle_s += delta;
-            if self.placed_settle_s < SETTLE_AFTER_PLACED_S {
+            // A flight asked to start running gets the longer wait, and only
+            // until the engines actually show running; everything else, a cold
+            // and dark spawn under a preference left set among it, waits out
+            // the short settle and is read as it stands.
+            let settle = if start_state::running_start_requested(xplm) && !start_state::engines_running_now(xplm) {
+                MAX_WAIT_S
+            } else {
+                SETTLE_AFTER_PLACED_S
+            };
+            if self.placed_settle_s < settle {
                 return false;
             }
         } else if self.start_state_wait_s < MAX_WAIT_S {

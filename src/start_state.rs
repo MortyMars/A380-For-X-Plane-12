@@ -334,6 +334,24 @@ fn xplane_pref_start_running() -> bool {
     })
 }
 
+/// Whether this flight asked to start with the engines running. The
+/// preferences file is read once a process: X-Plane rewrites it between runs,
+/// not between the frames this is asked on.
+pub fn running_start_requested(xplm: &Xplm) -> bool {
+    static PREF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let asked = xplm.find("sim/operation/prefs/startup_running").map_or(0, |d| xplm.get_i(d)) != 0;
+    asked || *PREF.get_or_init(xplane_pref_start_running)
+}
+
+/// Whether X-Plane reports any engine running right now.
+pub fn engines_running_now(xplm: &Xplm) -> bool {
+    xplm.find("sim/flightmodel/engine/ENGN_running").is_some_and(|d| {
+        let mut v = [0; 16];
+        let n = xplm.get_vi(d, &mut v);
+        v[..n].iter().any(|x| *x != 0)
+    })
+}
+
 /// Read X-Plane's situation.
 pub fn read_situation(xplm: &Xplm) -> Situation {
     let f = |name: &str| xplm.find(name).map_or(0., |d| xplm.get_f(d) as f64);
@@ -363,15 +381,14 @@ pub fn read_situation(xplm: &Xplm) -> Situation {
     // (millions of feet below ground); treat that as parked.
     let position_valid = agl_ft.is_finite() && (-1_000.0..=100_000.0).contains(&agl_ft);
     let on_ground = !position_valid || i("sim/flightmodel/failures/onground_any") != 0;
-    // X-Plane 12.4.5 may report the aircraft placed a frame or two before it
-    // has actually switched the engines on for a "start with engines running"
-    // flight. `sim/operation/prefs/startup_running` is X-Plane's own record
-    // that this flight was asked to start running, so do not misread it as an
-    // apron cold start in that window. A real cold start has it at 0.
+    // Both of these are X-Plane's record that this flight was *asked* to start
+    // running, which outlives the flight that asked: they say how long to wait
+    // for ENGN_running (`Plugin::confirm_start_state`), never that the engines
+    // are running now. Reading them as the latter leaves a cold and dark spawn
+    // classified Taxi for good once the preference has been set even once.
     let startup_running_dataref = i("sim/operation/prefs/startup_running") != 0;
     let startup_running_pref = xplane_pref_start_running();
-    let running_start_requested = startup_running_dataref || startup_running_pref;
-    let engines_running = any_i("sim/flightmodel/engine/ENGN_running") || running_start_requested;
+    let engines_running = any_i("sim/flightmodel/engine/ENGN_running");
     Situation {
         on_ground,
         engines_running,
@@ -591,6 +608,13 @@ mod tests {
     #[test]
     fn ground_states() {
         assert_eq!(classify(&ground(false), None), StartState::Apron);
+        // X-Plane's "start with engines running" preference outlives the
+        // flight that set it, so a cold and dark spawn under it is still the
+        // apron and not a taxi start with the engines turning.
+        assert_eq!(
+            classify(&Situation { startup_running_dataref: true, startup_running_pref: true, ..ground(false) }, None),
+            StartState::Apron
+        );
         assert_eq!(classify(&ground(true), None), StartState::Taxi);
         assert_eq!(classify(&Situation { on_runway: true, ..ground(true) }, None), StartState::Runway);
         assert_eq!(classify(&Situation { ground_speed_kt: 80., ..ground(true) }, None), StartState::Runway);
