@@ -16,6 +16,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 concurrency:
   group: plugin-${{ github.ref }}-${{ github.event_name }}
@@ -87,6 +89,11 @@ jobs:
           codesign --force --sign - out/fbw_a380_systems-mac.xpl
           lipo -info out/fbw_a380_systems-mac.xpl
           nm -gU out/fbw_a380_systems-mac.xpl | grep -q _XPluginStart
+
+      # Signed provenance tying the build to this commit, workflow and run.
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: out/*.xpl
 
       - uses: actions/upload-artifact@v4
         with:

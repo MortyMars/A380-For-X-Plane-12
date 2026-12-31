@@ -20,6 +20,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 env:
   SKIA_BRANCH: chrome/m152
@@ -85,6 +87,11 @@ jobs:
           nm -gU liba380_displays-mac.dylib | grep -q " _a380d_gpu_init$"
           # dlopen it on this (arm64) runner and call an export
           python3 -c 'import ctypes; ctypes.CDLL("./liba380_displays-mac.dylib").a380d_gpu_init; print("dlopen ok")'
+
+      # Signed provenance tying the build to this commit, workflow and run.
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: liba380_displays-mac.dylib
 
       - uses: actions/upload-artifact@v4
         with:

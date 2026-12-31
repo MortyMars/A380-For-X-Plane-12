@@ -21,6 +21,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 env:
   SKIA_BRANCH: chrome/m152
@@ -80,6 +82,11 @@ jobs:
           # the version script should keep Skia and the C++ runtime to itself
           test "$(nm -D --defined-only liba380_displays-linux-x64.so | grep -c ' _Z')" -eq 0
           python3 -c 'import ctypes; ctypes.CDLL("./liba380_displays-linux-x64.so").a380d_gpu_init; print("dlopen ok")'
+
+      # Signed provenance tying the build to this commit, workflow and run.
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: liba380_displays-linux-x64.so
 
       - uses: actions/upload-artifact@v4
         with:
