@@ -60,6 +60,8 @@ jobs:
           vs=$("$vswhere" -latest -products '*' -property installationPath | tr -d '\r')
           test -n "$vs" || { echo "vswhere found no Visual Studio" >&2; exit 1; }
           echo "WIN_VC=$(cygpath -m "$vs")/VC" >> "$GITHUB_ENV"
+          # cmd needs a backslash path to source the MSVC environment from
+          echo "VCVARS=$(cygpath -w "$vs")\\VC\\Auxiliary\\Build\\vcvars64.bat" >> "$GITHUB_ENV"
 
       - name: Cache Skia build
         id: skia-cache
@@ -81,14 +83,17 @@ jobs:
           bin/gn gen out/win-x64
           ninja -C out/win-x64 skia
 
+      # cl, not the runner's mingw g++: Skia is built with MSVC and CMakeLists passes
+      # MSVC flags, which gcc reads as filenames. Same two settings tools/build_gpu.cmd uses.
       - name: Build library
+        shell: cmd
         run: |
-          # the build folder must be outside the source tree
-          cmake -S a380-displays -B "$RUNNER_TEMP/build" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DA380_GPU=ON \
-            -DA380_SKIA_ROOT="$SKIA" -DA380_SKIA_LIB_DIR="$SKIA/out/win-x64"
-          cmake --build "$RUNNER_TEMP/build" --target a380_displays
-          cp "$RUNNER_TEMP/build/a380_displays.dll" a380_displays-win-x64.dll
+          call "%VCVARS%" || exit /b 1
+          cmake -S a380-displays -B "%RUNNER_TEMP%\build" -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+            -DCMAKE_CXX_COMPILER=cl -DA380_GPU=ON ^
+            -DA380_SKIA_ROOT=%SKIA% -DA380_SKIA_LIB_DIR=%SKIA%/out/win-x64 || exit /b 1
+          cmake --build "%RUNNER_TEMP%\build" --target a380_displays || exit /b 1
+          copy "%RUNNER_TEMP%\build\a380_displays.dll" a380_displays-win-x64.dll || exit /b 1
 
       - name: Check library
         run: |
