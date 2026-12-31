@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build:
@@ -81,6 +83,11 @@ jobs:
           cd ../../dist-installer && ditto -c -k --keepParent "A380 for X-Plane Installer.app" "A380-for-X-Plane-Installer-${{ matrix.name }}.zip" && rm -rf "A380 for X-Plane Installer.app"
         env:
           CARGO_TARGET_DIR: ../../target
+
+      # Signed provenance tying each installer to this commit, workflow and run.
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist-installer/A380-for-X-Plane-Installer-*
 
       - uses: actions/upload-artifact@v4
         with:
