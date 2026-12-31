@@ -32,9 +32,16 @@ jobs:
           - os: ubuntu-24.04
             name: linux-x64
             lib: liba380_displays-linux-x64.so
+            rust: 1.97.1
           - os: macos-15
             name: mac
             lib: liba380_displays-mac.dylib
+            rust: 1.97.1
+          # tools/install.sh builds Windows with the GNU toolchain, so match it here.
+          - os: windows-latest
+            name: win-x64
+            lib: a380_displays-win-x64.dll
+            rust: 1.97.1-x86_64-pc-windows-gnu
     runs-on: ${{ matrix.os }}
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
@@ -43,12 +50,18 @@ jobs:
       run:
         shell: bash
     steps:
+      # FlyByWire's SimObjects paths are past Windows' filename limit, and unlike the
+      # installer this build needs the whole tree, so git must use the long-path API.
+      - name: Long paths
+        if: runner.os == 'Windows'
+        run: git config --system core.longpaths true
+
       - uses: actions/checkout@v4
 
       # Same Rust as tools/beta builds with.
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.97.1
+          toolchain: ${{ matrix.rust }}
           targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: Swatinem/rust-cache@v2
@@ -90,17 +103,27 @@ jobs:
           lipo -info out/fbw_a380_systems-mac.xpl
           nm -gU out/fbw_a380_systems-mac.xpl | grep -q _XPluginStart
 
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        env:
+          RUSTFLAGS: -C target-cpu=x86-64-v2
+        run: |
+          cargo build --release --features js,native-displays
+          mkdir -p out
+          cp target/release/fbw_a380_systems.dll out/fbw_a380_systems-win-x64.xpl
+          cp target/release/fbw_a380_systems_server.exe out/fbw_a380_systems_server-win-x64.exe
+
       # Signed provenance tying the build to this commit, workflow and run.
       - uses: actions/attest-build-provenance@v2
         with:
-          subject-path: out/*.xpl
+          subject-path: out/*
 
       - uses: actions/upload-artifact@v4
         with:
           name: plugin-${{ matrix.name }}
-          path: out/*.xpl
+          path: out/*
           if-no-files-found: error
 
       - name: Attach to the release
         if: env.TAG != ''
-        run: gh release upload "$TAG" out/*.xpl --clobber
+        run: gh release upload "$TAG" out/* --clobber
