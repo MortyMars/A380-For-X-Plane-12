@@ -33,7 +33,10 @@ jobs:
             name: linux-x64
             lib: liba380_displays-linux-x64.so
             rust: 1.97.1
-          - os: macos-15
+          # Intel, not macos-15: GitHub keeps cancelling arm64 mac jobs it cannot
+          # place ("not acquired by Runner of type hosted"). Both slices are
+          # cross-compiled and lipo'd either way, so the host arch changes nothing.
+          - os: macos-15-intel
             name: mac
             lib: liba380_displays-mac.dylib
             rust: 1.97.1
