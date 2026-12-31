@@ -36,7 +36,11 @@ jobs:
       run:
         shell: bash
     steps:
+      # Only the screen library: FlyByWire's model paths are too long for a Windows checkout.
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: /a380-displays/
+          sparse-checkout-cone-mode: false
 
       # pip rather than a third-party action: one less supply chain in a workflow about provenance.
       - name: Tools
