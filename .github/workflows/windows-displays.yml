@@ -1,0 +1,118 @@
+# Builds a380_displays.dll, the screen library the Windows plugin links against.
+# Until this existed the Windows library was the only one built by hand, so nothing
+# GitHub signs could vouch for the screens every Windows user actually runs.
+name: Windows native displays
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to attach the library to (empty: artifact only)"
+        required: false
+  release:
+    types: [published]
+  # Vihaan's repo only (see the job's if): merging screens changes into main rebuilds the
+  # library and puts it on the latest release, the one the plugin workflow downloads.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/windows-displays.yml"
+      - "a380-displays/**"
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+env:
+  SKIA_BRANCH: chrome/m152
+
+jobs:
+  dll:
+    # forks skip push runs, so pushing to a fork never builds Skia
+    if: github.event_name != 'push' || github.repository == 'Vihaan2012-cmyk/A380-For-X-Plane-12-Based-on-The-FBW-A380'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      # pip rather than a third-party action: one less supply chain in a workflow about provenance.
+      - name: Tools
+        run: python3 -m pip install --disable-pip-version-check ninja
+
+      - name: Skia source
+        run: |
+          git clone --depth 1 --branch "$SKIA_BRANCH" https://skia.googlesource.com/skia.git "$RUNNER_TEMP/skia"
+          echo "SKIA=$RUNNER_TEMP/skia" >> "$GITHUB_ENV"
+          echo "SKIA_REV=$(git -C "$RUNNER_TEMP/skia" rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      # args.gn names the maintainer's own Visual Studio; the runner's lives elsewhere,
+      # so take the path from vswhere rather than keeping a second copy of the file.
+      - name: Visual Studio path
+        run: |
+          vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+          vs=$("$vswhere" -latest -products '*' -property installationPath | tr -d '\r')
+          test -n "$vs" || { echo "vswhere found no Visual Studio" >&2; exit 1; }
+          echo "WIN_VC=$(cygpath -m "$vs")/VC" >> "$GITHUB_ENV"
+
+      - name: Cache Skia build
+        id: skia-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.SKIA }}/out/win-x64
+          key: skia-win-${{ env.SKIA_REV }}-${{ hashFiles('a380-displays/tools/skia/args.gn') }}
+
+      - name: Build Skia
+        if: steps.skia-cache.outputs.cache-hit != 'true'
+        working-directory: ${{ env.SKIA }}
+        run: |
+          python3 tools/git-sync-deps
+          python3 bin/fetch-gn
+          mkdir -p out/win-x64
+          grep -v '^win_vc' "$GITHUB_WORKSPACE/a380-displays/tools/skia/args.gn" > out/win-x64/args.gn
+          echo "win_vc = \"$WIN_VC\"" >> out/win-x64/args.gn
+          cat out/win-x64/args.gn
+          bin/gn gen out/win-x64
+          ninja -C out/win-x64 skia
+
+      - name: Build library
+        run: |
+          # the build folder must be outside the source tree
+          cmake -S a380-displays -B "$RUNNER_TEMP/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DA380_GPU=ON \
+            -DA380_SKIA_ROOT="$SKIA" -DA380_SKIA_LIB_DIR="$SKIA/out/win-x64"
+          cmake --build "$RUNNER_TEMP/build" --target a380_displays
+          cp "$RUNNER_TEMP/build/a380_displays.dll" a380_displays-win-x64.dll
+
+      - name: Check library
+        run: |
+          python3 -c "
+          import pathlib, struct, sys
+          data = pathlib.Path('a380_displays-win-x64.dll').read_bytes()
+          assert data[:2] == b'MZ', 'not a PE image'
+          assert b'a380d_gpu_init' in data, 'a380d_gpu_init is not exported'
+          print('PE ok,', len(data), 'bytes')
+          "
+
+      # Signed provenance tying the build to this commit, workflow and run.
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: a380_displays-win-x64.dll
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a380_displays-win-x64
+          path: a380_displays-win-x64.dll
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: github.event_name != 'workflow_dispatch' || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+        run: |
+          # a push to main goes on the latest release, the one the plugin workflow downloads from
+          [ -n "$TAG" ] || TAG=$(gh release view --json tagName -q .tagName)
+          gh release upload "$TAG" a380_displays-win-x64.dll --clobber
