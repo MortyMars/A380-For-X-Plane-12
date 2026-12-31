@@ -4,7 +4,7 @@ on:
   release:
     types: [published]
   workflow_dispatch:
-  # publish.sh takes the engine from the newest main run, so main must build one.
+  # catches installer breakage before a release depends on it
   push:
     branches: [main]
     paths: ['installer/**', '.github/workflows/installer.yml']
@@ -105,46 +105,3 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  # The engine publish.sh embeds in the package. Built here so the copy users run
-  # carries provenance; publish.sh downloads this artifact instead of building it.
-  engine:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
-        working-directory: installer/engine
-    steps:
-      # Only the installer: FlyByWire's model paths are too long for a Windows checkout.
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: /installer/
-          sparse-checkout-cone-mode: false
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Build
-        run: |
-          cargo build --release --target x86_64-pc-windows-msvc
-          mkdir -p ../../dist-engine
-          cp ../../target/x86_64-pc-windows-msvc/release/a380x-xp-engine.exe ../../dist-engine/
-        env:
-          CARGO_TARGET_DIR: ../../target
-          RUSTFLAGS: -C target-feature=+crt-static
-
-      # Signed provenance tying the engine to this commit, workflow and run.
-      - uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: dist-engine/a380x-xp-engine.exe
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: engine-windows-x64
-          path: dist-engine/a380x-xp-engine.exe
-          if-no-files-found: error
-
-      - name: Attach to the release
-        if: github.event_name == 'release'
-        working-directory: .
-        run: gh release upload "${{ github.event.release.tag_name }}" dist-engine/a380x-xp-engine.exe --clobber
-        env:
-          GH_TOKEN: ${{ github.token }}

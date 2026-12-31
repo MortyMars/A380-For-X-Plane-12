@@ -41,14 +41,9 @@ DEFAULT_AIRCRAFT = Path(r"D:\Steam Games\steamapps\common\X-Plane 12\Aircraft\A3
 AIRCRAFT_IN_XPLANE = "Aircraft/A380 for X-Plane 12"
 REPO = "Vihaan2012-cmyk/A380-For-X-Plane-12-Based-on-The-FBW-A380"
 
-# What the installer runs, in order: an updater from before the chain hands
-# the whole job to the installer in the archive (the installer itself skips
-# that step); SASL from the user's own archive (proprietary, never in the
-# release); then the whole aircraft over it (which brings the generated SASL
-# module into plugins/sasl/data/modules).
-INSTALLER_IN_ARCHIVE = "FlyByWire-A380X-XP-Installer.exe"
-TAKEOVER = {"kind": "run", "program": INSTALLER_IN_ARCHIVE, "args": ["--takeover", "{xplane}"]}
-DEFAULT_INSTALLER = Path(r"E:\A380\fbw-build\target\x86_64-pc-windows-msvc\release\a380x-xp-engine.exe")
+# What the installer runs, in order: SASL from the user's own archive
+# (proprietary, never in the release); then the whole aircraft over it (which
+# brings the generated SASL module into plugins/sasl/data/modules).
 LAMINAR_A330 = "Aircraft/Laminar Research/Airbus A330-300"
 # The A330's own airfoils, which the wing no longer uses: left out of the package
 # and no longer fetched from the user's X-Plane, since the SC(2) sections ship with us.
@@ -86,7 +81,6 @@ FROM_XPLANE = [
 INSTALL = {
     "aircraft": AIRCRAFT_IN_XPLANE,
     "steps": [
-        TAKEOVER,
         {"kind": "sasl", "to": "plugins/sasl", "url": SASL_URL, "sha256": SASL_SHA256},
         {"kind": "copy", "from": "aircraft", "to": ""},
         *FROM_XPLANE,
@@ -135,7 +129,7 @@ DEV_FILES = {"README.txt", "cockpit_bindings.txt", "xp11_build.json"}
 DEV_DIRS = ("Output/", "Documents/Exports/", "html_ui/Pages/VCockpit/Instruments/A380X/IFE/theme/", "html_ui/Pages/VCockpit/Instruments/A380X/EFB/", "plugins/fbw_a380_systems/XPHFBW/")  # the retired companion app, if an old install left it
 BACKUP = re.compile(r"\.(before|with|bak|orig|old)\b|\.(map|log|tmp|pdb)$|~$|_prefs\.txt$", re.I)
 
-PATCH_INSTALL = {"aircraft": AIRCRAFT_IN_XPLANE, "steps": [TAKEOVER, {"kind": "copy", "from": "aircraft", "to": ""}, *FROM_XPLANE]}
+PATCH_INSTALL = {"aircraft": AIRCRAFT_IN_XPLANE, "steps": [{"kind": "copy", "from": "aircraft", "to": ""}, *FROM_XPLANE]}
 
 # X-Plane 11: the .acf comes from the user's own XP11 747-400; XP11's own Boeing airfoils; no XP12 needed.
 DEFAULT_AIRCRAFT_XP11 = Path(r"D:\Steam Games\steamapps\common\X-Plane 11\Aircraft\A380 for X-Plane 11")
@@ -283,7 +277,6 @@ def main() -> None:
     ap.add_argument("--notes", default="")
     ap.add_argument("--converter", type=Path, default=Path.home() / "Downloads" / "msfs2xp-aircraft")
     ap.add_argument("--patch-from")
-    ap.add_argument("--installer", type=Path, default=DEFAULT_INSTALLER)
     ap.add_argument("--texture-pack", action="append", default=[], metavar="SIZE=DIR")
     ap.add_argument("--pack", action="append", default=[], metavar="COMPONENT=DIR", help="a build pack: normals-4k, cockpit-full or cabin-full")
     ap.add_argument("--sound-pack", type=Path, default=DEFAULT_SOUND_PACK)
@@ -294,8 +287,6 @@ def main() -> None:
     a = ap.parse_args()
     if a.xp11 and a.aircraft == DEFAULT_AIRCRAFT:
         a.aircraft = DEFAULT_AIRCRAFT_XP11
-    if not a.xp11 and not a.installer.is_file():
-        raise SystemExit(f"{a.installer} not found: build the installer first (distribution/publish.sh does)")
     suffix, stem = ("-xp11", "fbw-a380x-xp11") if a.xp11 else ("", "fbw-a380x-xp")
     stable_suffix = suffix
     if a.dev and a.experimental:
@@ -305,7 +296,6 @@ def main() -> None:
     if a.experimental:
         suffix += "-experimental"
     full_install, patch_install = (INSTALL11, PATCH_INSTALL11) if a.xp11 else (INSTALL, PATCH_INSTALL)
-    takeover = 0 if a.xp11 else 1
 
     out_dir = ROOT / "dist" / f"{a.version}{suffix}"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -323,11 +313,11 @@ def main() -> None:
             raise SystemExit(f"nothing changed since {a.patch_from}")
         kind, install = "patch", dict(patch_install)
         if f"{SND}patch" in ship:
-            install["steps"] = install["steps"][:takeover + 1] + [sound_step] + install["steps"][takeover + 1:]
+            install["steps"] = install["steps"][:1] + [sound_step] + install["steps"][1:]
         chain = prev_manifest.get("chain") or [{"version": prev_manifest["version"], "kind": "full", "files": [f for f in prev_manifest["files"] if f.get("component") != "converter"], "deleted": []}]
     else:
         ship, deleted, kind, install, chain = set(tree), [], "full", dict(full_install), []
-        install["steps"] = install["steps"][:takeover + 2] + [sound_step] + install["steps"][takeover + 2:]
+        install["steps"] = install["steps"][:2] + [sound_step] + install["steps"][2:]
 
     parts: list[Path] = []
     z = None
@@ -362,8 +352,6 @@ def main() -> None:
         + "Every component's license and notice: THIRD_PARTY_NOTICES.txt in the aircraft folder.\n"
     ).encode("utf-8"))
     lz.write_bytes(z, "install.json", json.dumps(install, indent=1).encode("utf-8"))
-    if not a.xp11:
-        lz.write_bytes(z, INSTALLER_IN_ARCHIVE, a.installer.read_bytes())
     for rel, data in extra.items():
         if rel in ship:
             lz.write_bytes(z, f"aircraft/{rel}", data)

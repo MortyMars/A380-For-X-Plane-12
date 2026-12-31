@@ -18,11 +18,11 @@ downloads it, verifies its SHA-256 and installs it; running it again updates.
 Packages the installed aircraft into parts of at most 250 MB, creates the
 GitHub repository the first time (private until you make it public at
 release: installers can only download from it once it is public), uploads
-the parts and then the manifest to the release `v<version>`, deploys the
-Worker (a browser opens once to log in to Cloudflare), and builds
-`dist/<version>/FlyByWire-A380X-XP-Installer-<version>.exe` pointing at it.
-Run `tools/install.sh` first so the aircraft holds the build you mean to
-ship.
+the parts and then the manifest to the release `v<version>`, and deploys the
+Worker (a browser opens once to log in to Cloudflare). Publishing the release
+starts the plugin, installer and screen-library workflows, which build those
+binaries on GitHub and attach them here with signed provenance. Run
+`tools/install.sh` first so the aircraft holds the build you mean to ship.
 
 ## Testing against the private repository
 

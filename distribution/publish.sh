@@ -26,41 +26,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="$ROOT/dist/$VERSION$SUF"
 TARGET=/e/A380/fbw-build/target
 
-echo "== installer engine"
-# Prefer the engine CI built and signed, so the copy inside the package carries
-# provenance. A local build has none, so it is only the fallback.
-BUILT=""
-ENGINE_CI="$TARGET/ci-engine"
-ENGINE_RUN="$(gh run list --repo "$REPO" --workflow installer.yml --branch main --status success \
-  --limit 1 --json databaseId,headSha --jq '.[0] | "\(.databaseId) \(.headSha)"' 2>/dev/null || true)"
-if [ -n "$ENGINE_RUN" ]; then
-  rm -rf "$ENGINE_CI"
-  mkdir -p "$ENGINE_CI"
-  if gh run download "${ENGINE_RUN% *}" --repo "$REPO" -n engine-windows-x64 -D "$ENGINE_CI" 2>/dev/null; then
-    BUILT="$ENGINE_CI/a380x-xp-engine.exe"
-    echo "   from CI run ${ENGINE_RUN% *}, attested"
-    [ "${ENGINE_RUN#* }" = "$(git -C "$ROOT" rev-parse HEAD)" ] \
-      || echo "   WARNING: built at ${ENGINE_RUN#* }, not at HEAD; push installer/ changes and let CI rebuild"
-  fi
-fi
-if [ -z "$BUILT" ]; then
-  echo "   WARNING: no CI engine to download; building locally, so this one is NOT attested"
-  (cd "$ROOT/installer/engine" && CARGO_TARGET_DIR="$TARGET" RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$USERPROFILE=~" \
-    cargo +stable-x86_64-pc-windows-msvc build --release --target x86_64-pc-windows-msvc)
-  BUILT="$TARGET/x86_64-pc-windows-msvc/release/a380x-xp-engine.exe"
-fi
-SETUP="$(ls "$ROOT"/installer/dist/A380-for-X-Plane-12-Installer-*-x64.exe 2>/dev/null | tail -1)"
-
 if [ -f "$DIST/manifest$SUF.json" ] && ls "$DIST"/*.zip >/dev/null 2>&1; then
   echo "== using the existing package in $DIST (delete it to repackage)"
 else
   echo "== packaging $VERSION"
-  python "$ROOT/tools/package_release.py" "$VERSION" --notes "$NOTES" --installer "$BUILT" $PATCH $PACKS $DEV
-fi
-INSTALLER=""
-if [ -n "$SETUP" ]; then
-  INSTALLER="$DIST/$(basename "$SETUP")"
-  cp "$SETUP" "$INSTALLER"
+  python "$ROOT/tools/package_release.py" "$VERSION" --notes "$NOTES" $PATCH $PACKS $DEV
 fi
 
 echo "== GitHub release v$VERSION"
@@ -74,11 +44,9 @@ if [ -n "$DEV" ]; then
   set -- "$DIST"/*.zip "$DIST/tree$SUF.json"
 else
   cmp -s "$ROOT/tools/beta/mac.sh" "$ROOT/tools/beta/linux.sh" || { echo "tools/beta/mac.sh and linux.sh differ" >&2; exit 1; }
-  set -- "$DIST"/*.zip "$DIST/tree.json" "$ROOT/tools/beta/mac.sh" "$ROOT/tools/beta/linux.sh" $INSTALLER
-  # The native screens for Mac and Linux, which the beta scripts download from the latest release.
-  for LIBFILE in "$ROOT"/dist/native/liba380_displays-*; do
-    [ -f "$LIBFILE" ] && set -- "$@" "$LIBFILE"
-  done
+  # The screen libraries and the plugins come from their own workflows, which attach
+  # them to this release once it is published.
+  set -- "$DIST"/*.zip "$DIST/tree.json" "$ROOT/tools/beta/mac.sh" "$ROOT/tools/beta/linux.sh"
 fi
 TOTAL=$#
 N=0
@@ -91,4 +59,4 @@ gh release upload "v$VERSION" "$DIST/manifest$SUF.json" --repo "$REPO" --clobber
 
 echo
 echo "Published v$VERSION to https://github.com/$REPO/releases/tag/v$VERSION"
-echo "Installer: ${INSTALLER:-none (build installer/ with npm run package:win first)}"
+echo "The plugin, installer and screen workflows attach their own binaries from here."
