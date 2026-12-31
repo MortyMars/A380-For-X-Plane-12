@@ -23,8 +23,13 @@ permissions:
   id-token: write
   attestations: write
 
+concurrency:
+  group: mac-displays-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
-  SKIA_BRANCH: chrome/m152
+  # Pinned: tracking the branch tip lets Google move the cache key under us.
+  SKIA_REV: 5edd71ce0bead7143277b2e0caa5ac696cdae5e7
   MACOSX_DEPLOYMENT_TARGET: "11.0"
 
 jobs:
@@ -40,13 +45,15 @@ jobs:
 
       - name: Skia source
         run: |
-          git clone --depth 1 --branch "$SKIA_BRANCH" https://skia.googlesource.com/skia.git "$RUNNER_TEMP/skia"
+          git init -q "$RUNNER_TEMP/skia"
+          git -C "$RUNNER_TEMP/skia" remote add origin https://skia.googlesource.com/skia.git
+          git -C "$RUNNER_TEMP/skia" fetch -q --depth 1 origin "$SKIA_REV"
+          git -C "$RUNNER_TEMP/skia" checkout -q FETCH_HEAD
           echo "SKIA=$RUNNER_TEMP/skia" >> "$GITHUB_ENV"
-          echo "SKIA_REV=$(git -C "$RUNNER_TEMP/skia" rev-parse HEAD)" >> "$GITHUB_ENV"
 
       - name: Cache Skia build
         id: skia-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             ${{ env.SKIA }}/out/mac-arm64
@@ -65,6 +72,15 @@ jobs:
             bin/gn gen out/mac-$cpu
             ninja -C out/mac-$cpu skia
           done
+
+      - name: Save Skia build
+        if: steps.skia-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.SKIA }}/out/mac-arm64
+            ${{ env.SKIA }}/out/mac-x64
+          key: skia-mac-${{ env.SKIA_REV }}-${{ hashFiles('a380-displays/tools/skia/args.mac.gn') }}
 
       - name: Build dylib
         run: |
