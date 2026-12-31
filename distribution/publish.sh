@@ -27,9 +27,28 @@ DIST="$ROOT/dist/$VERSION$SUF"
 TARGET=/e/A380/fbw-build/target
 
 echo "== installer engine"
-(cd "$ROOT/installer/engine" && CARGO_TARGET_DIR="$TARGET" RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$USERPROFILE=~" \
-  cargo +stable-x86_64-pc-windows-msvc build --release --target x86_64-pc-windows-msvc)
-BUILT="$TARGET/x86_64-pc-windows-msvc/release/a380x-xp-engine.exe"
+# Prefer the engine CI built and signed, so the copy inside the package carries
+# provenance. A local build has none, so it is only the fallback.
+BUILT=""
+ENGINE_CI="$TARGET/ci-engine"
+ENGINE_RUN="$(gh run list --repo "$REPO" --workflow installer.yml --branch main --status success \
+  --limit 1 --json databaseId,headSha --jq '.[0] | "\(.databaseId) \(.headSha)"' 2>/dev/null || true)"
+if [ -n "$ENGINE_RUN" ]; then
+  rm -rf "$ENGINE_CI"
+  mkdir -p "$ENGINE_CI"
+  if gh run download "${ENGINE_RUN% *}" --repo "$REPO" -n engine-windows-x64 -D "$ENGINE_CI" 2>/dev/null; then
+    BUILT="$ENGINE_CI/a380x-xp-engine.exe"
+    echo "   from CI run ${ENGINE_RUN% *}, attested"
+    [ "${ENGINE_RUN#* }" = "$(git -C "$ROOT" rev-parse HEAD)" ] \
+      || echo "   WARNING: built at ${ENGINE_RUN#* }, not at HEAD; push installer/ changes and let CI rebuild"
+  fi
+fi
+if [ -z "$BUILT" ]; then
+  echo "   WARNING: no CI engine to download; building locally, so this one is NOT attested"
+  (cd "$ROOT/installer/engine" && CARGO_TARGET_DIR="$TARGET" RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$USERPROFILE=~" \
+    cargo +stable-x86_64-pc-windows-msvc build --release --target x86_64-pc-windows-msvc)
+  BUILT="$TARGET/x86_64-pc-windows-msvc/release/a380x-xp-engine.exe"
+fi
 SETUP="$(ls "$ROOT"/installer/dist/A380-for-X-Plane-12-Installer-*-x64.exe 2>/dev/null | tail -1)"
 
 if [ -f "$DIST/manifest$SUF.json" ] && ls "$DIST"/*.zip >/dev/null 2>&1; then
